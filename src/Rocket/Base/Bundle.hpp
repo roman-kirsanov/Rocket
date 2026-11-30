@@ -82,14 +82,8 @@ public:
     /**
      * Mounts bytes in memory without copying them.
      *
-     * Scrambled bytes are unscrambled by readFile, in the copy it returns; the
-     * mounted bytes stay scrambled. The bytes were scrambled by XOR with a
-     * SplitMix64 keystream seeded by the key: state starts at the key; for each
-     * 8 bytes, state += 0x9E3779B97F4A7C15, z = state,
-     * z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9,
-     * z = (z ^ (z >> 27)) * 0x94D049BB133111EB, z ^= (z >> 31), and the 8
-     * bytes of z, least significant first, are XORed with the next 8 bytes of
-     * data (fewer for the last ones). Arithmetic wraps at 64 bits.
+     * Bytes scrambled with ScrambleData are unscrambled by readFile, in the
+     * copy it returns; the mounted bytes stay scrambled.
      *
      * @param data          Bytes; must outlive the bundle.
      * @param size          Number of bytes.
@@ -128,5 +122,27 @@ private:
 
     std::vector<_File> _files;
 };
+
+/**
+ * Scrambles bytes in place by XOR with a SplitMix64 keystream seeded by the key: state
+ * starts at the key; for each 8 bytes, state += 0x9E3779B97F4A7C15, z = state,
+ * z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9,
+ * z = (z ^ (z >> 27)) * 0x94D049BB133111EB, z ^= (z >> 31), and the 8 bytes of
+ * z, least significant first, are XORed with the next 8 bytes of data (fewer
+ * for the last ones). Arithmetic wraps at 64 bits. Makes embedded assets
+ * harder to extract; it is not encryption.
+ *
+ * @param data Bytes to scramble in place.
+ * @param key  Key seeding the keystream.
+ */
+void ScrambleData(std::vector<std::uint8_t>& data, std::uint64_t key);
+
+/**
+ * Unscrambles, in place, bytes scrambled by ScrambleData with the same key.
+ *
+ * @param data Scrambled bytes to unscramble in place.
+ * @param key  Key the bytes were scrambled with.
+ */
+void UnscrambleData(std::vector<std::uint8_t>& data, std::uint64_t key);
 
 } /* namespace Rocket */

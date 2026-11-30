@@ -42,12 +42,12 @@ static std::string _NormalizePath(std::string const& path) {
     return (result.empty() ? "/" : result);
 }
 
-static void _Unscramble(std::vector<std::uint8_t>& bytes, std::uint64_t key) {
+static void _ApplyKeystream(std::vector<std::uint8_t>& data, std::uint64_t key) {
     PROFILE
 
     auto state = key;
 
-    for (auto offset = std::size_t(0); offset < bytes.size(); offset += 8) {
+    for (auto offset = std::size_t(0); offset < data.size(); offset += 8) {
         state += 0x9E3779B97F4A7C15ull;
 
         auto z = state;
@@ -55,8 +55,8 @@ static void _Unscramble(std::vector<std::uint8_t>& bytes, std::uint64_t key) {
         z = ((z ^ (z >> 27)) * 0x94D049BB133111EBull);
         z ^= (z >> 31);
 
-        for (auto index = std::size_t(0); index < 8 && (offset + index) < bytes.size(); index++) {
-            bytes[offset + index] ^= static_cast<std::uint8_t>(z >> (index * 8));
+        for (auto index = std::size_t(0); index < 8 && (offset + index) < data.size(); index++) {
+            data[offset + index] ^= static_cast<std::uint8_t>(z >> (index * 8));
         }
     }
 }
@@ -126,7 +126,7 @@ std::vector<std::uint8_t> Bundle::readFile(std::string const& path) const {
             auto result = std::vector<std::uint8_t>(virtualFile->data, (virtualFile->data + virtualFile->size));
 
             if (virtualFile->unscrambleKey.has_value()) {
-                _Unscramble(result, virtualFile->unscrambleKey.value());
+                UnscrambleData(result, virtualFile->unscrambleKey.value());
             }
 
             return result;
@@ -283,6 +283,18 @@ void Bundle::unmountFile(std::string const& mountPath) {
     }
 
     throw std::runtime_error(std::format("Failed to unmount file: {}", normalized));
+}
+
+void ScrambleData(std::vector<std::uint8_t>& data, std::uint64_t key) {
+    PROFILE
+
+    _ApplyKeystream(data, key);
+}
+
+void UnscrambleData(std::vector<std::uint8_t>& data, std::uint64_t key) {
+    PROFILE
+
+    _ApplyKeystream(data, key);
 }
 
 } /* namespace Rocket */

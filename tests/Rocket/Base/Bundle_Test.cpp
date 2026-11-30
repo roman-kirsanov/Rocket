@@ -281,3 +281,31 @@ TEST(Bundle, ReadsScrambledDataAsIsWithoutAKey) {
 
     EXPECT_EQ(bundle.readFile("/hello.txt"), (std::vector<std::uint8_t>(_scrambled, (_scrambled + sizeof(_scrambled)))));
 }
+
+TEST(ScrambleData, MatchesTheBuildScript) {
+    auto const text = std::string("Hello, scrambled world!");
+    auto data = std::vector<std::uint8_t>(text.begin(), text.end());
+
+    ScrambleData(data, 0x0123456789ABCDEFull);
+
+    EXPECT_EQ(data, (std::vector<std::uint8_t>(_scrambled, (_scrambled + sizeof(_scrambled)))));
+}
+
+TEST(UnscrambleData, UndoesScrambleData) {
+    auto const original = std::vector<std::uint8_t>(_data, (_data + sizeof(_data)));
+    auto data = original;
+
+    ScrambleData(data, 42);
+    EXPECT_NE(data, original);
+
+    UnscrambleData(data, 42);
+    EXPECT_EQ(data, original);
+}
+
+TEST(ScrambleData, LeavesNothingAsNothing) {
+    auto data = std::vector<std::uint8_t>();
+
+    ScrambleData(data, 42);
+
+    EXPECT_TRUE(data.empty());
+}
