@@ -30,6 +30,12 @@ struct Image::_Image {
     std::uint32_t height = 0;
 };
 
+struct _DecodedImage {
+    std::uint32_t width;
+    std::uint32_t height;
+    std::vector<std::uint8_t> pixels;
+};
+
 static ::IWICImagingFactory* _GetImagingFactory() {
     PROFILE
 
@@ -48,6 +54,39 @@ static ::IWICImagingFactory* _GetImagingFactory() {
     return _factory.Get();
 }
 
+static _DecodedImage _Decode(::IWICBitmapDecoder* decoder, std::string const& name) {
+    PROFILE
+
+    auto const factory = _GetImagingFactory();
+    auto frame = ComPtr<::IWICBitmapFrameDecode>();
+    auto converter = ComPtr<::IWICFormatConverter>();
+
+    if (FAILED(decoder->GetFrame(0, &frame))) {
+        throw std::runtime_error("Failed to decode image: " + name);
+    }
+
+    // Straight RGBA, as the SDL3 backend decodes: setData premultiplies it the
+    // way it does every other image's pixels.
+    if (
+        FAILED(factory->CreateFormatConverter(&converter)) ||
+        FAILED(converter->Initialize(frame.Get(), ::GUID_WICPixelFormat32bppRGBA, ::WICBitmapDitherTypeNone, nullptr, 0.0, ::WICBitmapPaletteTypeCustom))
+    ) {
+        throw std::runtime_error("Failed to convert image: " + name);
+    }
+
+    auto width = ::UINT(0);
+    auto height = ::UINT(0);
+    converter->GetSize(&width, &height);
+
+    auto pixels = std::vector<std::uint8_t>((std::size_t)width * height * 4);
+
+    if (FAILED(converter->CopyPixels(nullptr, (width * 4), static_cast<::UINT>(pixels.size()), pixels.data()))) {
+        throw std::runtime_error("Failed to decode image: " + name);
+    }
+
+    return _DecodedImage{ width, height, std::move(pixels) };
+}
+
 void Image::__init(Vec2 const& size) {
     PROFILE
 
@@ -60,42 +99,41 @@ void Image::__init(Vec2 const& size) {
 void Image::__init(std::string const& path) {
     PROFILE
 
-    auto const factory = _GetImagingFactory();
     auto decoder = ComPtr<::IWICBitmapDecoder>();
-    auto frame = ComPtr<::IWICBitmapFrameDecode>();
-    auto converter = ComPtr<::IWICFormatConverter>();
 
-    if (FAILED(factory->CreateDecoderFromFilename(App::__ToWide(path).c_str(), nullptr, GENERIC_READ, ::WICDecodeMetadataCacheOnDemand, &decoder))) {
+    if (FAILED(_GetImagingFactory()->CreateDecoderFromFilename(App::__ToWide(path).c_str(), nullptr, GENERIC_READ, ::WICDecodeMetadataCacheOnDemand, &decoder))) {
         throw std::runtime_error("Failed to open image: " + path);
     }
 
-    if (FAILED(decoder->GetFrame(0, &frame))) {
-        throw std::runtime_error("Failed to decode image: " + path);
-    }
+    auto const decoded = _Decode(decoder.Get(), path);
 
-    // Straight RGBA, as the SDL3 backend decodes: setData premultiplies it the
-    // way it does every other image's pixels.
+    __init(Vec2{ (float)decoded.width, (float)decoded.height });
+    _size = { (float)decoded.width, (float)decoded.height };
+
+    setData(_size, decoded.pixels.data(), ImageFormat::RGBA);
+}
+
+void Image::__init(std::uint8_t const* data, std::size_t size) {
+    PROFILE
+
+    auto const factory = _GetImagingFactory();
+    auto stream = ComPtr<::IWICStream>();
+    auto decoder = ComPtr<::IWICBitmapDecoder>();
+
     if (
-        FAILED(factory->CreateFormatConverter(&converter)) ||
-        FAILED(converter->Initialize(frame.Get(), ::GUID_WICPixelFormat32bppRGBA, ::WICBitmapDitherTypeNone, nullptr, 0.0, ::WICBitmapPaletteTypeCustom))
+        FAILED(factory->CreateStream(&stream)) ||
+        FAILED(stream->InitializeFromMemory(const_cast<::BYTE*>(data), static_cast<::DWORD>(size))) ||
+        FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, ::WICDecodeMetadataCacheOnDemand, &decoder))
     ) {
-        throw std::runtime_error("Failed to convert image: " + path);
+        throw std::runtime_error("Failed to open image: image data");
     }
 
-    auto width = ::UINT(0);
-    auto height = ::UINT(0);
-    converter->GetSize(&width, &height);
+    auto const decoded = _Decode(decoder.Get(), "image data");
 
-    auto pixels = std::vector<std::uint8_t>((std::size_t)width * height * 4);
+    __init(Vec2{ (float)decoded.width, (float)decoded.height });
+    _size = { (float)decoded.width, (float)decoded.height };
 
-    if (FAILED(converter->CopyPixels(nullptr, (width * 4), static_cast<::UINT>(pixels.size()), pixels.data()))) {
-        throw std::runtime_error("Failed to decode image: " + path);
-    }
-
-    __init(Vec2{ (float)width, (float)height });
-    _size = { (float)width, (float)height };
-
-    setData(_size, pixels.data(), ImageFormat::RGBA);
+    setData(_size, decoded.pixels.data(), ImageFormat::RGBA);
 }
 
 void Image::__done() {

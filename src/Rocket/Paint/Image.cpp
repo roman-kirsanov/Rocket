@@ -79,17 +79,6 @@ Image::Image(Vec2 const& size)
     __init(size);
 }
 
-Image::Image(Vec2 const& size, std::uint8_t const* data)
-    : _impl(nullptr)
-    , _size(size)
-{
-    PROFILE
-
-    __init(size);
-
-    setData(size, data, ImageFormat::RGBA, { 0.0f, 0.0f });
-}
-
 Image::Image(Vec2 const& size, std::uint8_t const* data, ImageFormat format)
     : _impl(nullptr)
     , _size(size)
@@ -99,6 +88,15 @@ Image::Image(Vec2 const& size, std::uint8_t const* data, ImageFormat format)
     __init(size);
 
     setData(size, data, format, { 0.0f, 0.0f });
+}
+
+Image::Image(std::uint8_t const* data, std::size_t size)
+    : _impl(nullptr)
+    , _size({ 1.0f, 1.0f })
+{
+    PROFILE
+
+    __init(data, size);
 }
 
 Image::Image(std::string const& path)

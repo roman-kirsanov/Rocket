@@ -24,29 +24,24 @@ struct Image::_Image {
     std::uint32_t height = 0;
 };
 
-void Image::__init(Vec2 const& size) {
+struct _DecodedImage {
+    std::uint32_t width;
+    std::uint32_t height;
+    std::vector<std::uint8_t> pixels;
+};
+
+static _DecodedImage _Decode(::SDL_Surface* loaded, std::string const& name) {
     PROFILE
-
-    _impl = new _Image{};
-    _impl->width = std::max(1u, (std::uint32_t)size.width);
-    _impl->height = std::max(1u, (std::uint32_t)size.height);
-    _impl->texture = __CreateTexture(_impl->width, _impl->height);
-}
-
-void Image::__init(std::string const& path) {
-    PROFILE
-
-    auto loaded = ::IMG_Load(path.c_str());
 
     if (loaded == nullptr) {
-        throw std::runtime_error("Failed to open image: " + path);
+        throw std::runtime_error("Failed to open image: " + name);
     }
 
     auto surface = ::SDL_ConvertSurface(loaded, ::SDL_PIXELFORMAT_RGBA32);
     ::SDL_DestroySurface(loaded);
 
     if (surface == nullptr) {
-        throw std::runtime_error("Failed to convert image: " + path);
+        throw std::runtime_error("Failed to convert image: " + name);
     }
 
     auto const width = (std::uint32_t)surface->w;
@@ -66,10 +61,38 @@ void Image::__init(std::string const& path) {
 
     ::SDL_DestroySurface(surface);
 
-    __init(Vec2{ (float)width, (float)height });
-    _size = { (float)width, (float)height };
+    return _DecodedImage{ width, height, std::move(pixels) };
+}
 
-    setData(_size, pixels.data(), ImageFormat::RGBA);
+void Image::__init(Vec2 const& size) {
+    PROFILE
+
+    _impl = new _Image{};
+    _impl->width = std::max(1u, (std::uint32_t)size.width);
+    _impl->height = std::max(1u, (std::uint32_t)size.height);
+    _impl->texture = __CreateTexture(_impl->width, _impl->height);
+}
+
+void Image::__init(std::string const& path) {
+    PROFILE
+
+    auto const decoded = _Decode(::IMG_Load(path.c_str()), path);
+
+    __init(Vec2{ (float)decoded.width, (float)decoded.height });
+    _size = { (float)decoded.width, (float)decoded.height };
+
+    setData(_size, decoded.pixels.data(), ImageFormat::RGBA);
+}
+
+void Image::__init(std::uint8_t const* data, std::size_t size) {
+    PROFILE
+
+    auto const decoded = _Decode(::IMG_Load_IO(::SDL_IOFromConstMem(data, size), true), "image data");
+
+    __init(Vec2{ (float)decoded.width, (float)decoded.height });
+    _size = { (float)decoded.width, (float)decoded.height };
+
+    setData(_size, decoded.pixels.data(), ImageFormat::RGBA);
 }
 
 void Image::__done() {

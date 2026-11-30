@@ -76,16 +76,6 @@ public:
     Image(Vec2 const& size);
 
     /**
-     * Constructs an image from raw RGBA pixel data at the given size.
-     * The RGB channels are premultiplied by alpha on upload. Throws
-     * std::runtime_error if data is null.
-     *
-     * @param size Dimensions in pixels.
-     * @param data Raw RGBA8 pixel bytes, tightly packed, row-major.
-     */
-    Image(Vec2 const& size, std::uint8_t const* data);
-
-    /**
      * Constructs an image from raw pixel data in the specified format.
      * The RGB channels are premultiplied by alpha on upload, unless the
      * format is already premultiplied. Throws std::runtime_error if data is
@@ -93,9 +83,19 @@ public:
      *
      * @param size   Dimensions in pixels.
      * @param data   Raw pixel bytes in the given format.
-     * @param format Pixel format of the supplied data.
+     * @param format Pixel format of the supplied data, RGBA by default.
      */
-    Image(Vec2 const& size, std::uint8_t const* data, ImageFormat format);
+    Image(Vec2 const& size, std::uint8_t const* data, ImageFormat format = ImageFormat::RGBA);
+
+    /**
+     * Constructs an image by decoding image file bytes held in memory, the
+     * format detected from the bytes as when loading from a file.
+     * Throws std::runtime_error if the bytes cannot be decoded or converted.
+     *
+     * @param data Image file bytes.
+     * @param size Data size in bytes.
+     */
+    Image(std::uint8_t const* data, std::size_t size);
 
     /**
      * Constructs an image by loading from an image file path.
@@ -173,6 +173,7 @@ private:
 
     void __init(Vec2 const&);
     void __init(std::string const&);
+    void __init(std::uint8_t const*, std::size_t);
     void __done();
     void* __getTexture() const;
     void __resize(Vec2 const&);

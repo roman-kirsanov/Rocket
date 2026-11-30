@@ -27,6 +27,12 @@ struct Image::_Image {
     std::vector<std::uint8_t> pendingPixels;
 };
 
+struct _DecodedImage {
+    std::uint32_t width;
+    std::uint32_t height;
+    std::vector<std::uint8_t> pixels;
+};
+
 static id<MTLDevice> _GetDevice() {
     PROFILE
 
@@ -130,6 +136,42 @@ static void _UploadPending(id<MTLTexture> texture, std::vector<Vec4>& regions, s
     pixels = std::vector<std::uint8_t>();
 }
 
+static _DecodedImage _Decode(::CGImageSourceRef source, std::string const& name) {
+    PROFILE
+
+    auto cgImage = ::CGImageSourceCreateImageAtIndex(source, 0, nullptr);
+    ::CFRelease(source);
+
+    if (cgImage == nullptr) {
+        throw std::runtime_error("Failed to decode image: " + name);
+    }
+
+    auto const width = (std::uint32_t)::CGImageGetWidth(cgImage);
+    auto const height = (std::uint32_t)::CGImageGetHeight(cgImage);
+
+    // Drawing into a premultiplied-RGBA bitmap context both converts the
+    // source format and premultiplies alpha, which the painter expects.
+    auto pixels = std::vector<std::uint8_t>((std::size_t)width * height * 4);
+    auto colorSpace = ::CGColorSpaceCreateDeviceRGB();
+    auto context = ::CGBitmapContextCreate(
+        pixels.data(), width, height, 8, ((std::size_t)width * 4), colorSpace,
+        ((::CGBitmapInfo)::kCGImageAlphaPremultipliedLast | (::CGBitmapInfo)::kCGBitmapByteOrder32Big)
+    );
+
+    ::CGColorSpaceRelease(colorSpace);
+
+    if (context == nullptr) {
+        ::CGImageRelease(cgImage);
+        throw std::runtime_error("Failed to convert image: " + name);
+    }
+
+    ::CGContextDrawImage(context, ::CGRectMake(0, 0, width, height), cgImage);
+    ::CGContextRelease(context);
+    ::CGImageRelease(cgImage);
+
+    return _DecodedImage{ width, height, std::move(pixels) };
+}
+
 void Image::__init(Vec2 const& size) {
     PROFILE
 
@@ -153,41 +195,36 @@ void Image::__init(std::string const& path) {
         throw std::runtime_error("Failed to open image: " + path);
     }
 
-    auto cgImage = ::CGImageSourceCreateImageAtIndex(source, 0, nullptr);
-    ::CFRelease(source);
+    auto const decoded = _Decode(source, path);
 
-    if (cgImage == nullptr) {
-        throw std::runtime_error("Failed to decode image: " + path);
+    __init(Vec2{ (float)decoded.width, (float)decoded.height });
+
+    _size = { (float)decoded.width, (float)decoded.height };
+
+    __setData(_size, decoded.pixels.data(), { 0.0f, 0.0f }, ImageUpload::Immediate);
+}
+
+void Image::__init(std::uint8_t const* data, std::size_t size) {
+    PROFILE
+
+    auto bytes = ::CFDataCreateWithBytesNoCopy(nullptr, data, (::CFIndex)size, ::kCFAllocatorNull);
+    auto source = (bytes != nullptr) ? ::CGImageSourceCreateWithData(bytes, nullptr) : nullptr;
+
+    if (bytes != nullptr) {
+        ::CFRelease(bytes);
     }
 
-    auto const width = (std::uint32_t)::CGImageGetWidth(cgImage);
-    auto const height = (std::uint32_t)::CGImageGetHeight(cgImage);
-
-    // Drawing into a premultiplied-RGBA bitmap context both converts the
-    // source format and premultiplies alpha, which the painter expects.
-    auto pixels = std::vector<std::uint8_t>((std::size_t)width * height * 4);
-    auto colorSpace = ::CGColorSpaceCreateDeviceRGB();
-    auto context = ::CGBitmapContextCreate(
-        pixels.data(), width, height, 8, ((std::size_t)width * 4), colorSpace,
-        ((::CGBitmapInfo)::kCGImageAlphaPremultipliedLast | (::CGBitmapInfo)::kCGBitmapByteOrder32Big)
-    );
-
-    ::CGColorSpaceRelease(colorSpace);
-
-    if (context == nullptr) {
-        ::CGImageRelease(cgImage);
-        throw std::runtime_error("Failed to convert image: " + path);
+    if (source == nullptr) {
+        throw std::runtime_error("Failed to open image: image data");
     }
 
-    ::CGContextDrawImage(context, ::CGRectMake(0, 0, width, height), cgImage);
-    ::CGContextRelease(context);
-    ::CGImageRelease(cgImage);
+    auto const decoded = _Decode(source, "image data");
 
-    __init(Vec2{ (float)width, (float)height });
+    __init(Vec2{ (float)decoded.width, (float)decoded.height });
 
-    _size = { (float)width, (float)height };
+    _size = { (float)decoded.width, (float)decoded.height };
 
-    __setData(_size, pixels.data(), { 0.0f, 0.0f }, ImageUpload::Immediate);
+    __setData(_size, decoded.pixels.data(), { 0.0f, 0.0f }, ImageUpload::Immediate);
 }
 
 void Image::__done() {
