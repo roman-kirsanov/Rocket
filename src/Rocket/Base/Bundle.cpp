@@ -42,6 +42,25 @@ static std::string _NormalizePath(std::string const& path) {
     return (result.empty() ? "/" : result);
 }
 
+static void _Unscramble(std::vector<std::uint8_t>& bytes, std::uint64_t key) {
+    PROFILE
+
+    auto state = key;
+
+    for (auto offset = std::size_t(0); offset < bytes.size(); offset += 8) {
+        state += 0x9E3779B97F4A7C15ull;
+
+        auto z = state;
+        z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull);
+        z = ((z ^ (z >> 27)) * 0x94D049BB133111EBull);
+        z ^= (z >> 31);
+
+        for (auto index = std::size_t(0); index < 8 && (offset + index) < bytes.size(); index++) {
+            bytes[offset + index] ^= static_cast<std::uint8_t>(z >> (index * 8));
+        }
+    }
+}
+
 Bundle::Bundle() :
     _files() {
 }
@@ -104,7 +123,13 @@ std::vector<std::uint8_t> Bundle::readFile(std::string const& path) const {
 
     for (auto it = _files.rbegin(); it != _files.rend(); ++it) {
         if (auto const virtualFile = it->as<_VirtualFile>(); virtualFile != nullptr && virtualFile->mountPath == normalized) {
-            return std::vector<std::uint8_t>(virtualFile->data, (virtualFile->data + virtualFile->size));
+            auto result = std::vector<std::uint8_t>(virtualFile->data, (virtualFile->data + virtualFile->size));
+
+            if (virtualFile->unscrambleKey.has_value()) {
+                _Unscramble(result, virtualFile->unscrambleKey.value());
+            }
+
+            return result;
         }
 
         if (auto const realFile = it->as<_RealFile>(); realFile != nullptr && realFile->mountPath == normalized) {
@@ -221,14 +246,20 @@ void Bundle::mountFile(std::string const& path, std::string const& mountPath) {
     );
 }
 
-void Bundle::mountData(std::uint8_t const* data, std::size_t size, std::string const& mountPath) {
+void Bundle::mountData(
+    std::uint8_t const* data,
+    std::size_t size,
+    std::string const& mountPath,
+    std::optional<std::uint64_t> const& unscrambleKey
+) {
     PROFILE
 
     _files.push_back(
         _VirtualFile{
             .mountPath = _NormalizePath(mountPath),
             .data = data,
-            .size = size
+            .size = size,
+            .unscrambleKey = unscrambleKey
         }
     );
 }

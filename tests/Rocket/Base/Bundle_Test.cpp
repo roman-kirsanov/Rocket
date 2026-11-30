@@ -18,6 +18,11 @@ using namespace Rocket;
 
 static std::uint8_t const _data[] = { 1, 2, 3 };
 
+static std::uint8_t const _scrambled[] = {
+    0xD5, 0xCF, 0xE3, 0xC8, 0x68, 0x14, 0x5A, 0x66, 0xF0, 0xA2, 0xC0, 0x59,
+    0xF9, 0x3E, 0x16, 0xB1, 0x9E, 0xBB, 0x02, 0xEB, 0x42, 0xD3, 0xB1
+};
+
 static std::filesystem::path _MakeDirectory(std::string const& name) {
     auto const path = (std::filesystem::temp_directory_path() / "Rocket.Bundle_Test" / name);
 
@@ -260,4 +265,19 @@ TEST(Bundle, RefusesToUnmountWhatIsNotMounted) {
     auto bundle = Bundle();
 
     EXPECT_EQ(_ErrorOf([&]{ bundle.unmountFile("a.txt"); }), "Failed to unmount file: /a.txt");
+}
+
+TEST(Bundle, UnscramblesDataScrambledByTheBuildScript) {
+    auto bundle = Bundle();
+    bundle.mountData(_scrambled, sizeof(_scrambled), "/hello.txt", 0x0123456789ABCDEFull);
+
+    EXPECT_EQ(_Read(bundle, "/hello.txt"), "Hello, scrambled world!");
+    EXPECT_EQ(_scrambled[0], 0xD5);
+}
+
+TEST(Bundle, ReadsScrambledDataAsIsWithoutAKey) {
+    auto bundle = Bundle();
+    bundle.mountData(_scrambled, sizeof(_scrambled), "/hello.txt");
+
+    EXPECT_EQ(bundle.readFile("/hello.txt"), (std::vector<std::uint8_t>(_scrambled, (_scrambled + sizeof(_scrambled)))));
 }

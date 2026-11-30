@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 #include <Rocket/Base/Enum.hpp>
@@ -81,11 +82,27 @@ public:
     /**
      * Mounts bytes in memory without copying them.
      *
-     * @param data      Bytes; must outlive the bundle.
-     * @param size      Number of bytes.
-     * @param mountPath Path of the file in the bundle.
+     * Scrambled bytes are unscrambled by readFile, in the copy it returns; the
+     * mounted bytes stay scrambled. The bytes were scrambled by XOR with a
+     * SplitMix64 keystream seeded by the key: state starts at the key; for each
+     * 8 bytes, state += 0x9E3779B97F4A7C15, z = state,
+     * z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9,
+     * z = (z ^ (z >> 27)) * 0x94D049BB133111EB, z ^= (z >> 31), and the 8
+     * bytes of z, least significant first, are XORed with the next 8 bytes of
+     * data (fewer for the last ones). Arithmetic wraps at 64 bits.
+     *
+     * @param data          Bytes; must outlive the bundle.
+     * @param size          Number of bytes.
+     * @param mountPath     Path of the file in the bundle.
+     * @param unscrambleKey Key the bytes were scrambled with; nothing when they
+     *                      are not scrambled.
      */
-    void mountData(std::uint8_t const* data, std::size_t size, std::string const& mountPath);
+    void mountData(
+        std::uint8_t const* data,
+        std::size_t size,
+        std::string const& mountPath,
+        std::optional<std::uint64_t> const& unscrambleKey = std::nullopt
+    );
 
     /**
      * Removes the file mounted last at mountPath, so one mounted there before
@@ -99,6 +116,7 @@ private:
         std::string mountPath;
         std::uint8_t const* data;
         std::size_t size;
+        std::optional<std::uint64_t> unscrambleKey;
     };
 
     struct _RealFile {
