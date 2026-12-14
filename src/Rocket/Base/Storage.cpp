@@ -33,6 +33,10 @@ static std::string _NormalizePath(std::string const& path) {
 
         auto const segment = path.substr(start, (end - start));
 
+        if (segment == "..") {
+            throw std::runtime_error(std::format("Failed to resolve path: Path leaves the storage: {}", path));
+        }
+
         if (segment.empty() == false && segment != ".") {
             result += "/" + segment;
         }
@@ -49,10 +53,61 @@ static std::string _GetPrefix(std::string const& path) {
     return (path == "/" ? path : (path + "/"));
 }
 
+static bool _IsUnder(std::filesystem::path const& path, std::filesystem::path const& root) {
+    PROFILE
+
+    auto const relative = path.lexically_relative(root);
+
+    return (relative.empty() == false && relative != "." && *relative.begin() != "..");
+}
+
+static std::string _GetDirectory(std::string const& path) {
+    PROFILE
+
+    auto const directory = std::filesystem::absolute(path).lexically_normal();
+
+    return (directory.has_filename() || directory == directory.root_path() ? directory : directory.parent_path()).string();
+}
+
 static std::filesystem::path _GetDiskPath(std::string const& directory, std::string const& path) {
     PROFILE
 
-    return (path == "/" ? std::filesystem::path(directory) : (std::filesystem::path(directory) / path.substr(1)));
+    if (path == "/") {
+        return std::filesystem::path(directory);
+    }
+
+    auto const root = std::filesystem::path(directory);
+    auto const result = (root / path.substr(1)).lexically_normal();
+
+    if (_IsUnder(result, root) == false) {
+        throw std::runtime_error(std::format("Failed to resolve path: Path leaves the storage: {}", path));
+    }
+
+    return result;
+}
+
+static void _RequireFolderInside(std::filesystem::path const& folder, std::string const& directory, std::string const& path) {
+    PROFILE
+
+    auto error = std::error_code();
+    auto const root = std::filesystem::weakly_canonical(directory, error);
+    auto const real = std::filesystem::weakly_canonical(folder, error);
+
+    if (error.value() != 0 || (real != root && _IsUnder(real, root) == false)) {
+        throw std::runtime_error(std::format("Failed to resolve path: Path leaves the storage: {}", path));
+    }
+}
+
+static std::filesystem::path _GetTemporaryPath(std::filesystem::path const& target) {
+    PROFILE
+
+    auto result = std::filesystem::path(target.string() + ".tmp");
+
+    for (auto index = 1; std::filesystem::exists(std::filesystem::symlink_status(result)); index++) {
+        result = std::filesystem::path(target.string() + std::format(".tmp{}", index));
+    }
+
+    return result;
 }
 
 static void _ApplyKeystream(std::vector<std::uint8_t>& data, std::uint64_t key) {
@@ -107,8 +162,8 @@ static void _RemoveEmptyFolders(std::filesystem::path folder, std::filesystem::p
 
     auto error = std::error_code();
 
-    while (folder != root && std::filesystem::is_empty(folder, error)) {
-        std::filesystem::remove(folder, error);
+    /* Removing a folder fails while anything is in it, so nothing but empty folders inside the root can go. */
+    while (_IsUnder(folder, root) && std::filesystem::remove(folder, error)) {
         folder = folder.parent_path();
     }
 }
@@ -119,15 +174,27 @@ Storage::Storage()
     , _refs() {}
 
 Storage::Storage(std::string const& path)
-    : _directory(path)
+    : _directory()
     , _files()
     , _refs()
 {
     PROFILE
 
-    if (std::filesystem::exists(path) && std::filesystem::is_directory(path) == false) {
+    if (path.empty()) {
+        throw std::runtime_error("Failed to open storage: Path is empty");
+    }
+
+    auto const directory = std::filesystem::path(_GetDirectory(path));
+
+    if (directory == directory.root_path()) {
+        throw std::runtime_error(std::format("Failed to open storage: Path is the root of a file system: {}", path));
+    }
+
+    if (std::filesystem::exists(directory) && std::filesystem::is_directory(directory) == false) {
         throw std::runtime_error(std::format("Failed to open storage: Path is a file: {}", path));
     }
+
+    _directory = directory.string();
 }
 
 bool Storage::exists(std::string const& path) const {
@@ -456,10 +523,13 @@ void Storage::_putDisk(std::string const& path, std::vector<std::uint8_t> const&
     PROFILE
 
     auto const target = _GetDiskPath(_directory.value(), path);
-    auto const temporary = std::filesystem::path(target.string() + ".tmp");
     auto error = std::error_code();
 
+    _RequireFolderInside(target.parent_path(), _directory.value(), path);
+
     std::filesystem::create_directories(target.parent_path(), error);
+
+    auto const temporary = _GetTemporaryPath(target);
 
     auto file = std::ofstream(temporary, (std::ios::binary | std::ios::trunc));
 
@@ -495,6 +565,8 @@ void Storage::_removeDisk(std::string const& path) {
     auto const target = _GetDiskPath(_directory.value(), path);
     auto error = std::error_code();
 
+    _RequireFolderInside(target.parent_path(), _directory.value(), path);
+
     if (std::filesystem::is_regular_file(target) == false) {
         throw std::runtime_error(std::format("Failed to remove file: File not found: {}", path));
     }
@@ -522,32 +594,36 @@ void Storage::_removeAllDisk(std::string const& path) {
     PROFILE
 
     auto const folder = _GetDiskPath(_directory.value(), path);
-    auto targets = std::vector<std::filesystem::path>();
+    auto files = std::vector<std::filesystem::path>();
+    auto folders = std::vector<std::filesystem::path>();
     auto error = std::error_code();
 
     if (std::filesystem::is_directory(folder) == false) {
         return;
     }
 
-    if (path == "/") {
-        for (auto const& entry : std::filesystem::directory_iterator(folder)) {
-            targets.push_back(entry.path());
+    _RequireFolderInside(folder, _directory.value(), path);
+
+    /* A link to a folder is not entered, and is left where it is with the folder holding it. */
+    for (auto const& entry : std::filesystem::recursive_directory_iterator(folder)) {
+        if (entry.is_regular_file()) {
+            files.push_back(entry.path());
+        } else if (entry.is_directory() && entry.is_symlink() == false) {
+            folders.push_back(entry.path());
         }
-    } else {
-        targets.push_back(folder);
     }
 
-    for (auto const& target : targets) {
-        std::filesystem::remove_all(target, error);
-
-        if (error.value() != 0) {
+    for (auto const& file : files) {
+        if (std::filesystem::remove(file, error) == false) {
             throw std::runtime_error(std::format("Failed to remove files: {}", path));
         }
     }
 
-    if (path != "/") {
-        _RemoveEmptyFolders(folder.parent_path(), _directory.value());
+    for (auto it = folders.rbegin(); it != folders.rend(); ++it) {
+        std::filesystem::remove(*it, error);
     }
+
+    _RemoveEmptyFolders(folder, _directory.value());
 }
 
 void Storage::_removeAllMemory(std::string const& path) {
@@ -564,6 +640,9 @@ void Storage::_renameDisk(std::string const& from, std::string const& to) {
     auto const source = _GetDiskPath(_directory.value(), from);
     auto const target = _GetDiskPath(_directory.value(), to);
     auto error = std::error_code();
+
+    _RequireFolderInside(source.parent_path(), _directory.value(), from);
+    _RequireFolderInside(target.parent_path(), _directory.value(), to);
 
     std::filesystem::create_directories(target.parent_path(), error);
     std::filesystem::rename(source, target, error);

@@ -42,6 +42,11 @@ enum class StorageListMode {
  * is somewhere under it, and stops being one with the last of them. A folder
  * on disk with no file anywhere under it is therefore not seen.
  *
+ * A path cannot have ".." in it: every function throws std::runtime_error for
+ * one. A storage on disk changes nothing outside its directory: it also
+ * throws when asked to put, remove or rename a file that a link inside the
+ * directory leads out to, though it reads such a file.
+ *
  * Paths in memory are told apart exactly as written; paths on disk follow the
  * file system, which may ignore case.
  */
@@ -60,7 +65,8 @@ public:
      * yet: it is created by the first put, and until then the storage has no
      * files.
      *
-     * @throws std::runtime_error When path is a file.
+     * @throws std::runtime_error When path is empty, is a file, or is the root
+     *         of a file system.
      *
      * @param path Directory on disk the storage reads and writes.
      */
@@ -150,9 +156,11 @@ public:
 
     /**
      * Removes every file under a directory, at any depth, so that path no
-     * longer exists. On disk the folders left empty are deleted too, up to but
-     * not including the directory of the storage itself. Does nothing when
-     * path is not a directory.
+     * longer exists. On disk only files are deleted, and then the folders that
+     * are left empty, up to but not including the directory of the storage
+     * itself; anything else in a folder, such as a link to another folder,
+     * stays with the folder that holds it. Does nothing when path is not a
+     * directory.
      *
      * @throws std::runtime_error When a referenced file is under path, before
      *         anything is removed, or when a file on disk cannot be deleted.

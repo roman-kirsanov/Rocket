@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <vector>
 #include <Rocket/Base/Storage.hpp>
 #include <gtest/gtest.h>
@@ -428,6 +429,136 @@ TEST(Storage, RefusesToPutAFileItCannotWrite) {
 
     EXPECT_EQ(_ErrorOf([&]{ _Put(storage, "/a.txt/b.txt", "b"); }), "Failed to put file: /a.txt/b.txt");
     EXPECT_EQ(_ReadFile(directory / "a.txt"), "a");
+}
+
+TEST_P(StorageModes, RefusesAPathThatLeavesIt) {
+    auto const storage = make();
+
+    _Put(*storage, "/a.txt", "a");
+
+    EXPECT_EQ(_ErrorOf([&]{ storage->exists("/../a.txt"); }), "Failed to resolve path: Path leaves the storage: /../a.txt");
+    EXPECT_EQ(_ErrorOf([&]{ storage->get("Images/../../a.txt"); }), "Failed to resolve path: Path leaves the storage: Images/../../a.txt");
+    EXPECT_EQ(_ErrorOf([&]{ storage->list(".."); }), "Failed to resolve path: Path leaves the storage: ..");
+    EXPECT_EQ(_ErrorOf([&]{ _Put(*storage, "/Images/../b.txt", "b"); }), "Failed to resolve path: Path leaves the storage: /Images/../b.txt");
+    EXPECT_EQ(_ErrorOf([&]{ storage->ref("/../b.bin", _data, sizeof(_data)); }), "Failed to resolve path: Path leaves the storage: /../b.bin");
+    EXPECT_EQ(_ErrorOf([&]{ storage->remove("/../a.txt"); }), "Failed to resolve path: Path leaves the storage: /../a.txt");
+    EXPECT_EQ(_ErrorOf([&]{ storage->removeAll("/.."); }), "Failed to resolve path: Path leaves the storage: /..");
+    EXPECT_EQ(_ErrorOf([&]{ storage->rename("/a.txt", "/../b.txt"); }), "Failed to resolve path: Path leaves the storage: /../b.txt");
+    EXPECT_EQ(_ErrorOf([&]{ storage->rename("/../a.txt", "/b.txt"); }), "Failed to resolve path: Path leaves the storage: /../a.txt");
+    EXPECT_EQ(storage->list("/"), (std::vector<std::string>{ "/a.txt" }));
+}
+
+TEST(Storage, DeletesNothingOutsideItsDirectory) {
+    auto const base = _MakeDirectory("Outside");
+    _WriteFile(base / "outside.txt", "outside");
+    _WriteFile(base / "Root" / "inside.txt", "inside");
+
+    auto storage = Storage((base / "Root").string());
+
+    EXPECT_NE(_ErrorOf([&]{ storage.remove("/../outside.txt"); }), "");
+    EXPECT_NE(_ErrorOf([&]{ storage.removeAll("/.."); }), "");
+    EXPECT_NE(_ErrorOf([&]{ storage.rename("/../outside.txt", "/taken.txt"); }), "");
+    EXPECT_NE(_ErrorOf([&]{ storage.rename("/inside.txt", "/../outside.txt"); }), "");
+    EXPECT_NE(_ErrorOf([&]{ _Put(storage, "/../outside.txt", "changed"); }), "");
+
+    EXPECT_EQ(_ReadFile(base / "outside.txt"), "outside");
+    EXPECT_EQ(_ReadFile(base / "Root" / "inside.txt"), "inside");
+}
+
+TEST(Storage, KeepsItsDirectoryAndTheOnesAboveWhenItsLastFileIsRemoved) {
+    auto const base = _MakeDirectory("Keeps");
+    auto const root = (base / "Empty" / "Root");
+    std::filesystem::create_directories(root);
+
+    for (auto const& path : { root.string(), (root.string() + "/"), (root / "." / "Deep" / "..").string() }) {
+        auto storage = Storage(path);
+
+        _Put(storage, "/A/B/c.txt", "c");
+        storage.remove("/A/B/c.txt");
+        EXPECT_TRUE(std::filesystem::is_directory(root));
+
+        _Put(storage, "/A/B/c.txt", "c");
+        storage.rename("/A/B/c.txt", "/c.txt");
+        storage.remove("/c.txt");
+        EXPECT_TRUE(std::filesystem::is_directory(root));
+
+        _Put(storage, "/A/B/c.txt", "c");
+        storage.removeAll("/A/B");
+        storage.removeAll("/");
+        EXPECT_TRUE(std::filesystem::is_directory(root));
+        EXPECT_TRUE(std::filesystem::is_empty(root));
+    }
+}
+
+TEST(Storage, RemovesOnlyFilesWhenRemovingEverything) {
+    auto const base = _MakeDirectory("OnlyFiles");
+    auto const root = (base / "Root");
+    auto error = std::error_code();
+    _WriteFile(base / "Outside" / "kept.txt", "kept");
+    _WriteFile(root / "Data" / "a.txt", "a");
+    _WriteFile(root / "Data" / "Deep" / "b.txt", "b");
+    std::filesystem::create_directory_symlink(base / "Outside", root / "Data" / "Link", error);
+
+    if (error.value() != 0) {
+        GTEST_SKIP() << "links cannot be made here";
+    }
+
+    auto storage = Storage(root.string());
+    storage.removeAll("/Data");
+
+    EXPECT_FALSE(std::filesystem::exists(root / "Data" / "a.txt"));
+    EXPECT_FALSE(std::filesystem::exists(root / "Data" / "Deep"));
+    EXPECT_TRUE(std::filesystem::is_symlink(root / "Data" / "Link"));
+    EXPECT_EQ(_ReadFile(base / "Outside" / "kept.txt"), "kept");
+}
+
+TEST(Storage, RefusesToChangeWhatALinkLeadsTo) {
+    auto const base = _MakeDirectory("Links");
+    auto const root = (base / "Root");
+    auto error = std::error_code();
+    _WriteFile(base / "Outside" / "a.txt", "outside");
+    _WriteFile(root / "inside.txt", "inside");
+    std::filesystem::create_directory_symlink(base / "Outside", root / "Link", error);
+
+    if (error.value() != 0) {
+        GTEST_SKIP() << "links cannot be made here";
+    }
+
+    auto storage = Storage(root.string());
+
+    EXPECT_EQ(_Get(storage, "/Link/a.txt"), "outside");
+    EXPECT_EQ(_ErrorOf([&]{ storage.remove("/Link/a.txt"); }), "Failed to resolve path: Path leaves the storage: /Link/a.txt");
+    EXPECT_EQ(_ErrorOf([&]{ storage.removeAll("/Link"); }), "Failed to resolve path: Path leaves the storage: /Link");
+    EXPECT_EQ(_ErrorOf([&]{ _Put(storage, "/Link/a.txt", "changed"); }), "Failed to resolve path: Path leaves the storage: /Link/a.txt");
+    EXPECT_EQ(_ErrorOf([&]{ _Put(storage, "/Link/b.txt", "new"); }), "Failed to resolve path: Path leaves the storage: /Link/b.txt");
+    EXPECT_EQ(_ErrorOf([&]{ storage.rename("/Link/a.txt", "/moved.txt"); }), "Failed to resolve path: Path leaves the storage: /Link/a.txt");
+    EXPECT_EQ(_ErrorOf([&]{ storage.rename("/inside.txt", "/Link/a.txt"); }), "Failed to resolve path: Path leaves the storage: /Link/a.txt");
+
+    storage.removeAll("/");
+
+    EXPECT_EQ(_ReadFile(base / "Outside" / "a.txt"), "outside");
+    EXPECT_FALSE(std::filesystem::exists(base / "Outside" / "b.txt"));
+    EXPECT_FALSE(std::filesystem::exists(root / "inside.txt"));
+    EXPECT_TRUE(std::filesystem::is_symlink(root / "Link"));
+}
+
+TEST(Storage, LeavesAFileNamedLikeItsTemporaryOneAlone) {
+    auto const directory = _MakeDirectory("Temporary");
+    auto storage = Storage(directory.string());
+
+    _WriteFile(directory / "a.txt.tmp", "kept");
+    _Put(storage, "/a.txt", "a");
+
+    EXPECT_EQ(_ReadFile(directory / "a.txt"), "a");
+    EXPECT_EQ(_ReadFile(directory / "a.txt.tmp"), "kept");
+    EXPECT_EQ(storage.list("/"), (std::vector<std::string>{ "/a.txt", "/a.txt.tmp" }));
+}
+
+TEST(Storage, RefusesTheRootOfAFileSystemAsItsDirectory) {
+    auto const root = std::filesystem::temp_directory_path().root_path().string();
+
+    EXPECT_EQ(_ErrorOf([&]{ auto storage = Storage(root); }), "Failed to open storage: Path is the root of a file system: " + root);
+    EXPECT_EQ(_ErrorOf([&]{ auto storage = Storage(""); }), "Failed to open storage: Path is empty");
 }
 
 TEST(ScrambleData, MatchesTheBuildScript) {
