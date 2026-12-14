@@ -24,6 +24,11 @@ class Audio {
 public:
     ~Audio();
 
+    Audio(Audio &&) = delete;
+    Audio(Audio const&) = delete;
+    Audio& operator=(Audio &&) = delete;
+    Audio& operator=(Audio const&) = delete;
+
     /**
      * Constructs an audio clip by loading and decoding an audio file.
      * Throws std::runtime_error if the file cannot be loaded or decoded.
@@ -40,11 +45,6 @@ public:
      * @param size Data size in bytes.
      */
     Audio(std::uint8_t const* data, std::size_t size);
-
-    Audio(Audio &&) = delete;
-    Audio(Audio const&) = delete;
-    Audio& operator=(Audio &&) = delete;
-    Audio& operator=(Audio const&) = delete;
 
     /** Returns the decoded clip duration in milliseconds. */
     float getDuration() const;
@@ -93,6 +93,11 @@ class Sound {
 public:
     ~Sound();
 
+    Sound(Sound &&) = delete;
+    Sound(Sound const&) = delete;
+    Sound& operator=(Sound &&) = delete;
+    Sound& operator=(Sound const&) = delete;
+
     /**
      * Constructs a playback channel over a clip range of the audio. The
      * range is fixed for the sound's lifetime.
@@ -103,11 +108,6 @@ public:
      *               the clip.
      */
     Sound(Audio const& audio, float start = 0.0f, float length = 0.0f);
-
-    Sound(Sound &&) = delete;
-    Sound(Sound const&) = delete;
-    Sound& operator=(Sound &&) = delete;
-    Sound& operator=(Sound const&) = delete;
 
     /**
      * Starts the sound from the beginning of its range, restarting it when
