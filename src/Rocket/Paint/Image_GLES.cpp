@@ -18,7 +18,7 @@
 
 namespace Rocket {
 
-struct Image::_Image {
+struct _Image {
     void* texture = nullptr;
     std::uint32_t width = 0;
     std::uint32_t height = 0;

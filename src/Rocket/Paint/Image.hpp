@@ -167,8 +167,7 @@ public:
      */
     void copyFrom(Image const& image, Vec4 const& slice, Vec2 const& position);
 private:
-    struct _Image;
-    _Image* _impl;
+    struct _Image* _impl;
     Vec2 _size;
 
     void __init(Vec2 const&);

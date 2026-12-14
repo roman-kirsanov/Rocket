@@ -19,7 +19,7 @@
 
 namespace Rocket {
 
-struct Image::_Image {
+struct _Image {
     ::SDL_GPUTexture* texture = nullptr;
     std::uint32_t width = 0;
     std::uint32_t height = 0;

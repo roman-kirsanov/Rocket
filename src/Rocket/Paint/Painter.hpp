@@ -165,8 +165,7 @@ public:
      */
     void paint(Shape const& shape, Brush const& brush, PaintOptions const& options = {}) const;
 private:
-    struct _Painter;
-    _Painter* _impl;
+    struct _Painter* _impl;
 
     void __init();
     void __done();

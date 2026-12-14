@@ -267,7 +267,7 @@ struct _FilterTextures {
     > textures;
 };
 
-struct Painter::_Painter {
+struct _Painter {
     std::stack<std::optional<_Target>> passStack;
     std::vector<_Command> commands;
     std::vector<std::uint8_t> uniforms;
@@ -1146,7 +1146,7 @@ static void _Present(::SDL_Window* window) {
     ::SDL_GL_SwapWindow(window);
 }
 
-_FilterTextures& Painter::_Painter::getFilterTextures(std::uint32_t width, std::uint32_t height) {
+_FilterTextures& _Painter::getFilterTextures(std::uint32_t width, std::uint32_t height) {
     PROFILE
 
     assert(width > 0);
@@ -1170,7 +1170,7 @@ _FilterTextures& Painter::_Painter::getFilterTextures(std::uint32_t width, std::
     return it->second;
 }
 
-void Painter::_Painter::evictFilterTextures() {
+void _Painter::evictFilterTextures() {
     PROFILE
 
     while (filterTextures.size() > static_cast<std::size_t>(_filterTextureCacheMax)) {
@@ -1189,7 +1189,7 @@ void Painter::_Painter::evictFilterTextures() {
 }
 
 template <typename Uniforms>
-_UniformRange Painter::_Painter::pushUniforms(Uniforms const& data) {
+_UniformRange _Painter::pushUniforms(Uniforms const& data) {
     PROFILE
 
     auto const alignment = _GetContext().uniformAlignment;
@@ -1201,7 +1201,7 @@ _UniformRange Painter::_Painter::pushUniforms(Uniforms const& data) {
     return _UniformRange{ offset, sizeof(Uniforms) };
 }
 
-void Painter::_Painter::replay() {
+void _Painter::replay() {
     PROFILE
 
     auto& context = _MakeCurrent();
@@ -1244,7 +1244,7 @@ void Painter::_Painter::replay() {
     drop();
 }
 
-void Painter::_Painter::drop() {
+void _Painter::drop() {
     PROFILE
 
     commands.clear();

@@ -55,7 +55,7 @@ struct _FilterTextures {
     > textures;
 };
 
-struct Painter::_Painter {
+struct _Painter {
     id<MTLCommandBuffer> commandBuffer = nil;
     std::stack<std::optional<_RenderPass>> renderPassStack;
     std::map<std::uint64_t, _FilterTextures> filterTextures;
@@ -851,7 +851,7 @@ int __GetDefaultTextureFormat() {
     return (int)::MTLPixelFormatRGBA8Unorm;
 }
 
-_FilterTextures& Painter::_Painter::getFilterTextures(std::uint32_t width, std::uint32_t height) {
+_FilterTextures& _Painter::getFilterTextures(std::uint32_t width, std::uint32_t height) {
     PROFILE
 
     assert(width > 0);
@@ -888,7 +888,7 @@ _FilterTextures& Painter::_Painter::getFilterTextures(std::uint32_t width, std::
     return it->second;
 }
 
-void Painter::_Painter::evictFilterTextures() {
+void _Painter::evictFilterTextures() {
     PROFILE
 
     while (filterTextures.size() > static_cast<std::size_t>(_filterTextureCacheMax)) {
