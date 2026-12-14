@@ -43,6 +43,18 @@ static std::string _NormalizePath(std::string const& path) {
     return (result.empty() ? "/" : result);
 }
 
+static std::string _GetPrefix(std::string const& path) {
+    PROFILE
+
+    return (path == "/" ? path : (path + "/"));
+}
+
+static std::filesystem::path _GetDiskPath(std::string const& directory, std::string const& path) {
+    PROFILE
+
+    return (path == "/" ? std::filesystem::path(directory) : (std::filesystem::path(directory) / path.substr(1)));
+}
+
 static void _ApplyKeystream(std::vector<std::uint8_t>& data, std::uint64_t key) {
     PROFILE
 
@@ -60,18 +72,6 @@ static void _ApplyKeystream(std::vector<std::uint8_t>& data, std::uint64_t key) 
             data[offset + index] ^= static_cast<std::uint8_t>(z >> (index * 8));
         }
     }
-}
-
-static std::string _GetPrefix(std::string const& path) {
-    PROFILE
-
-    return (path == "/" ? path : (path + "/"));
-}
-
-static std::filesystem::path _GetDiskPath(std::string const& directory, std::string const& path) {
-    PROFILE
-
-    return (path == "/" ? std::filesystem::path(directory) : (std::filesystem::path(directory) / path.substr(1)));
 }
 
 static void _AppendListed(std::vector<std::string>& result, std::string const& file, std::string const& prefix, StorageListMode mode) {
