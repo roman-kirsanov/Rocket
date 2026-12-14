@@ -13,8 +13,6 @@
 
 namespace Rocket {
 
-class Sound;
-
 /**
  * A decoded audio clip.
  *
@@ -70,8 +68,7 @@ public:
      */
     float const* getSamples(std::int32_t channel) const;
 private:
-    struct _Audio;
-    _Audio* _impl;
+    struct _Audio* _impl;
     float _duration;
 
     void __init(std::string const&);
@@ -225,8 +222,7 @@ public:
     /** Returns true while the sound is paused with a kept position. */
     bool isPaused() const;
 private:
-    struct _Sound;
-    _Sound* _impl;
+    struct _Sound* _impl;
     Audio const* _audio;
     float _start;
     float _length;

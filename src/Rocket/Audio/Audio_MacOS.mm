@@ -17,7 +17,6 @@
 #include <Rocket/Base/Profile.hpp>
 #include <Rocket/Audio/Audio.hpp>
 
-/** Completion marker shared with the player's completion handler block. */
 @interface __AudioFlag : NSObject {
     @public volatile bool finished;
 }
@@ -28,11 +27,11 @@
 
 namespace Rocket {
 
-struct Audio::_Audio {
+struct _Audio {
     AVAudioPCMBuffer* buffer = nil;
 };
 
-struct Sound::_Sound {
+struct _Sound {
     AVAudioPlayerNode* node = nil;
     AVAudioUnitVarispeed* varispeed = nil;
     AVAudioPCMBuffer* segment = nil;
@@ -41,11 +40,6 @@ struct Sound::_Sound {
     __AudioFlag* flag = nil;
     float position = 0.0f;
     float offset = 0.0f;
-
-    AVAudioPCMBuffer* activeSegment() const;
-    float segmentLength() const;
-    void releaseExtras();
-    void scheduleFrom(bool loop, float from);
 };
 
 struct _AudioBytes {
@@ -54,19 +48,29 @@ struct _AudioBytes {
     ::AudioFileID file = nullptr;
     ::ExtAudioFileRef reader = nullptr;
 
-    ~_AudioBytes();
+    ~_AudioBytes() {
+        PROFILE
+
+        if (reader != nullptr) {
+            ::ExtAudioFileDispose(reader);
+        }
+
+        if (file != nullptr) {
+            ::AudioFileClose(file);
+        }
+    }
 };
 
-static AVAudioEngine* _engine = nil;
+static AVAudioEngine* _GetEngine() {
+    PROFILE
 
-_AudioBytes::~_AudioBytes() {
-    if (reader != nullptr) {
-        ::ExtAudioFileDispose(reader);
+    static AVAudioEngine* _engine = nil;
+
+    if (_engine == nil) {
+        _engine = [[AVAudioEngine alloc] init];
     }
 
-    if (file != nullptr) {
-        ::AudioFileClose(file);
-    }
+    return _engine;
 }
 
 static ::OSStatus _ReadAudioBytes(void* client, ::SInt64 position, ::UInt32 count, void* buffer, ::UInt32* read) {
@@ -90,126 +94,31 @@ static ::SInt64 _GetAudioBytesSize(void* client) {
     return static_cast<::SInt64>(static_cast<_AudioBytes const*>(client)->size);
 }
 
-static AVAudioPCMBuffer* _DecodeAudioBytes(::ExtAudioFileRef reader) {
-    auto fileFormat = ::AudioStreamBasicDescription{};
-    auto propertySize = static_cast<::UInt32>(sizeof(fileFormat));
-
-    if (::ExtAudioFileGetProperty(reader, ::kExtAudioFileProperty_FileDataFormat, &propertySize, &fileFormat) != ::noErr) {
-        throw std::runtime_error("Failed to decode audio: audio data");
-    }
-
-    auto length = ::SInt64(0);
-    propertySize = static_cast<::UInt32>(sizeof(length));
-
-    if (
-        ::ExtAudioFileGetProperty(reader, ::kExtAudioFileProperty_FileLengthFrames, &propertySize, &length) != ::noErr ||
-        length <= 0
-    ) {
-        throw std::runtime_error("Failed to decode audio: audio data");
-    }
-
-    auto format = [[AVAudioFormat alloc]
-        initStandardFormatWithSampleRate: fileFormat.mSampleRate
-                                channels: fileFormat.mChannelsPerFrame];
-
-    if (
-        format == nil ||
-        ::ExtAudioFileSetProperty(reader, ::kExtAudioFileProperty_ClientDataFormat, sizeof(::AudioStreamBasicDescription), format.streamDescription) != ::noErr
-    ) {
-        throw std::runtime_error("Failed to decode audio: audio data");
-    }
-
-    auto buffer = [[AVAudioPCMBuffer alloc]
-        initWithPCMFormat: format
-            frameCapacity: static_cast<::AVAudioFrameCount>(length)];
-
-    assert(buffer != nil);
-
-    auto const channels = format.channelCount;
-    auto list = std::vector<std::uint8_t>(offsetof(::AudioBufferList, mBuffers) + (sizeof(::AudioBuffer) * channels));
-    auto const part = reinterpret_cast<::AudioBufferList*>(list.data());
-    auto done = ::AVAudioFrameCount(0);
-
-    while (done < buffer.frameCapacity) {
-        auto frames = static_cast<::UInt32>(buffer.frameCapacity - done);
-
-        part->mNumberBuffers = channels;
-
-        for (auto channel = ::AVAudioChannelCount(0); channel < channels; channel++) {
-            part->mBuffers[channel].mNumberChannels = 1;
-            part->mBuffers[channel].mDataByteSize = static_cast<::UInt32>(frames * sizeof(float));
-            part->mBuffers[channel].mData = (buffer.floatChannelData[channel] + done);
-        }
-
-        if (::ExtAudioFileRead(reader, &frames, part) != ::noErr) {
-            throw std::runtime_error("Failed to decode audio: audio data");
-        }
-
-        if (frames == 0) {
-            break;
-        }
-
-        done += frames;
-    }
-
-    if (done == 0) {
-        throw std::runtime_error("Failed to decode audio: audio data");
-    }
-
-    buffer.frameLength = done;
-
-    return buffer;
-}
-
-static AVAudioEngine* _Engine() {
+static AVAudioPCMBuffer* _GetActiveSegment(_Sound const& sound) {
     PROFILE
 
-    if (_engine == nil) {
-        _engine = [[AVAudioEngine alloc] init];
-    }
-
-    return _engine;
+    return ((sound.shaped != nil) ? sound.shaped : sound.segment);
 }
 
-static void _StartEngine() {
+static float _GetSegmentLength(_Sound const& sound) {
     PROFILE
 
-    auto engine = _Engine();
-
-    if (engine.running == NO) {
-        NSError* error = nil;
-
-        if ([engine startAndReturnError: &error] == NO) {
-            throw std::runtime_error([[error localizedDescription] UTF8String]);
-        }
-    }
-}
-
-AVAudioPCMBuffer* Sound::_Sound::activeSegment() const {
-    PROFILE
-
-    return ((shaped != nil) ? shaped : segment);
-}
-
-float Sound::_Sound::segmentLength() const {
-    PROFILE
-
-    auto buffer = activeSegment();
+    auto buffer = _GetActiveSegment(sound);
 
     return ((float)buffer.frameLength / (float)buffer.format.sampleRate);
 }
 
-void Sound::_Sound::releaseExtras() {
+static void _ReleaseExtras(_Sound& sound) {
     PROFILE
 
-    flag = nil;
-    remainder = nil;
+    sound.flag = nil;
+    sound.remainder = nil;
 }
 
-void Sound::_Sound::scheduleFrom(bool loop, float from) {
+static void _ScheduleFrom(_Sound& sound, bool loop, float from) {
     PROFILE
 
-    auto buffer = activeSegment();
+    auto buffer = _GetActiveSegment(sound);
     auto const rate = (float)buffer.format.sampleRate;
     auto startFrame = (::AVAudioFrameCount)(from * rate);
 
@@ -218,11 +127,11 @@ void Sound::_Sound::scheduleFrom(bool loop, float from) {
         from = 0.0f;
     }
 
-    [node stop];
+    [sound.node stop];
 
-    releaseExtras();
+    _ReleaseExtras(sound);
 
-    offset = from;
+    sound.offset = from;
 
     auto head = buffer;
 
@@ -243,40 +152,40 @@ void Sound::_Sound::scheduleFrom(bool loop, float from) {
 
         tail.frameLength = frameCount;
 
-        remainder = tail;
+        sound.remainder = tail;
         head = tail;
     }
 
     if (loop) {
         if (head != buffer) {
-            [node scheduleBuffer: head atTime: nil options: 0 completionHandler: nil];
+            [sound.node scheduleBuffer: head atTime: nil options: 0 completionHandler: nil];
         }
 
-        [node scheduleBuffer: buffer
-                      atTime: nil
-                     options: ::AVAudioPlayerNodeBufferLoops
-           completionHandler: nil];
+        [sound.node scheduleBuffer: buffer
+                            atTime: nil
+                           options: ::AVAudioPlayerNodeBufferLoops
+                 completionHandler: nil];
     } else {
         auto done = [[__AudioFlag alloc] init];
 
-        flag = done;
+        sound.flag = done;
 
-        [node scheduleBuffer: head
-                      atTime: nil
-                     options: 0
-      completionCallbackType: ::AVAudioPlayerNodeCompletionDataRendered
-           completionHandler: ^(::AVAudioPlayerNodeCompletionCallbackType type) {
-               (void)type;
-               done->finished = true;
-           }];
+        [sound.node scheduleBuffer: head
+                            atTime: nil
+                           options: 0
+            completionCallbackType: ::AVAudioPlayerNodeCompletionDataRendered
+                 completionHandler: ^(::AVAudioPlayerNodeCompletionCallbackType type) {
+                     (void)type;
+                     done->finished = true;
+                 }];
     }
 }
 
 void Audio::__init(std::string const& path) {
     PROFILE
 
-    auto url = [NSURL fileURLWithPath: [NSString stringWithUTF8String: path.c_str()]];
     NSError* error = nil;
+    auto url = [NSURL fileURLWithPath: [NSString stringWithUTF8String: path.c_str()]];
     auto file = [[AVAudioFile alloc] initForReading: url error: &error];
 
     if (file == nil) {
@@ -313,15 +222,82 @@ void Audio::__init(std::uint8_t const* data, std::size_t size) {
         throw std::runtime_error("Failed to load audio: audio data");
     }
 
+    auto fileFormat = ::AudioStreamBasicDescription{};
+    auto propertySize = static_cast<::UInt32>(sizeof(fileFormat));
+
+    if (::ExtAudioFileGetProperty(source.reader, ::kExtAudioFileProperty_FileDataFormat, &propertySize, &fileFormat) != ::noErr) {
+        throw std::runtime_error("Failed to decode audio: audio data");
+    }
+
+    auto length = ::SInt64(0);
+    propertySize = static_cast<::UInt32>(sizeof(length));
+
+    if (
+        ::ExtAudioFileGetProperty(source.reader, ::kExtAudioFileProperty_FileLengthFrames, &propertySize, &length) != ::noErr ||
+        length <= 0
+    ) {
+        throw std::runtime_error("Failed to decode audio: audio data");
+    }
+
+    auto format = [[AVAudioFormat alloc]
+        initStandardFormatWithSampleRate: fileFormat.mSampleRate
+                                channels: fileFormat.mChannelsPerFrame];
+
+    if (
+        format == nil ||
+        ::ExtAudioFileSetProperty(source.reader, ::kExtAudioFileProperty_ClientDataFormat, sizeof(::AudioStreamBasicDescription), format.streamDescription) != ::noErr
+    ) {
+        throw std::runtime_error("Failed to decode audio: audio data");
+    }
+
+    auto buffer = [[AVAudioPCMBuffer alloc]
+        initWithPCMFormat: format
+            frameCapacity: static_cast<::AVAudioFrameCount>(length)];
+
+    assert(buffer != nil);
+
+    auto const channels = format.channelCount;
+    auto list = std::vector<std::uint8_t>(offsetof(::AudioBufferList, mBuffers) + (sizeof(::AudioBuffer) * channels));
+    auto const part = reinterpret_cast<::AudioBufferList*>(list.data());
+    auto done = ::AVAudioFrameCount(0);
+
+    while (done < buffer.frameCapacity) {
+        auto frames = static_cast<::UInt32>(buffer.frameCapacity - done);
+
+        part->mNumberBuffers = channels;
+
+        for (auto channel = ::AVAudioChannelCount(0); channel < channels; channel++) {
+            part->mBuffers[channel].mNumberChannels = 1;
+            part->mBuffers[channel].mDataByteSize = static_cast<::UInt32>(frames * sizeof(float));
+            part->mBuffers[channel].mData = (buffer.floatChannelData[channel] + done);
+        }
+
+        if (::ExtAudioFileRead(source.reader, &frames, part) != ::noErr) {
+            throw std::runtime_error("Failed to decode audio: audio data");
+        }
+
+        if (frames == 0) {
+            break;
+        }
+
+        done += frames;
+    }
+
+    if (done == 0) {
+        throw std::runtime_error("Failed to decode audio: audio data");
+    }
+
+    buffer.frameLength = done;
+
     _impl = new _Audio{};
-    _impl->buffer = _DecodeAudioBytes(source.reader);
+    _impl->buffer = buffer;
 }
 
 void Audio::__done() {
     PROFILE
 
     if (_impl != nullptr) {
-        delete _impl; // ARC releases the buffer
+        delete _impl;
         _impl = nullptr;
     }
 }
@@ -355,8 +331,6 @@ std::int64_t Audio::__getFrameCount() const {
 float const* Audio::__getSamples(std::int32_t channel) const {
     PROFILE
 
-    /* AVAudioFile's processingFormat is non-interleaved float32, so each
-       channel is one contiguous array. */
     return _impl->buffer.floatChannelData[channel];
 }
 
@@ -394,12 +368,18 @@ void Sound::__init(float start, float length) {
     auto node = [[AVAudioPlayerNode alloc] init];
     auto varispeed = [[AVAudioUnitVarispeed alloc] init];
 
-    [_Engine() attachNode: node];
-    [_Engine() attachNode: varispeed];
-    [_Engine() connect: node to: varispeed format: source.format];
-    [_Engine() connect: varispeed to: _Engine().mainMixerNode format: source.format];
+    [_GetEngine() attachNode: node];
+    [_GetEngine() attachNode: varispeed];
+    [_GetEngine() connect: node to: varispeed format: source.format];
+    [_GetEngine() connect: varispeed to: _GetEngine().mainMixerNode format: source.format];
 
-    _StartEngine();
+    if (_GetEngine().running == NO) {
+        NSError* error = nil;
+
+        if ([_GetEngine() startAndReturnError: &error] == NO) {
+            throw std::runtime_error([[error localizedDescription] UTF8String]);
+        }
+    }
 
     node.volume = 1.0f;
     node.pan = 0.0f;
@@ -416,8 +396,8 @@ void Sound::__done() {
 
     if (_impl != nullptr) {
         [_impl->node stop];
-        [_Engine() detachNode: _impl->node];
-        [_Engine() detachNode: _impl->varispeed];
+        [_GetEngine() detachNode: _impl->node];
+        [_GetEngine() detachNode: _impl->varispeed];
 
         delete _impl; // ARC releases the nodes and buffers
         _impl = nullptr;
@@ -427,7 +407,7 @@ void Sound::__done() {
 void Sound::__play() {
     PROFILE
 
-    _impl->scheduleFrom(_loop, 0.0f);
+    _ScheduleFrom(*_impl, _loop, 0.0f);
 
     _paused = false;
     _impl->position = 0.0f;
@@ -448,7 +428,7 @@ void Sound::__pause() {
 void Sound::__resume() {
     PROFILE
 
-    _impl->scheduleFrom(_loop, _impl->position);
+    _ScheduleFrom(*_impl, _loop, _impl->position);
 
     _paused = false;
     _impl->position = _impl->offset;
@@ -461,7 +441,7 @@ void Sound::__stop() {
 
     [_impl->node stop];
 
-    _impl->releaseExtras();
+    _ReleaseExtras(*_impl);
 
     _paused = false;
     _impl->position = 0.0f;
@@ -526,7 +506,7 @@ void Sound::__setPosition(float position) {
 
     auto const playing = __isPlaying();
 
-    _impl->scheduleFrom(_loop, position);
+    _ScheduleFrom(*_impl, _loop, position);
 
     _impl->position = _impl->offset;
 
@@ -544,7 +524,7 @@ float Sound::__getPosition() const {
         return _impl->position;
     }
 
-    auto const length = _impl->segmentLength();
+    auto const length = _GetSegmentLength(*_impl);
 
     if ((_impl->flag != nil) && _impl->flag->finished) {
         _impl->position = length;

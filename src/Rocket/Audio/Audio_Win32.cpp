@@ -52,7 +52,7 @@ struct _DecodedAudio {
     std::vector<std::vector<float>> channels;
 };
 
-struct Audio::_Audio : _DecodedAudio {};
+struct _Audio : _DecodedAudio {};
 
 /** Guarded by the mixer's lock. */
 struct _Voice {
@@ -73,7 +73,7 @@ struct _Voice {
     float position = 0.0f;         /* kept while paused, in seconds from the range start */
 };
 
-struct Sound::_Sound : _Voice {};
+struct _Sound : _Voice {};
 
 /** Its calls come on a thread of their own and must not block. */
 class _DeviceNotifications final : public ::IMMNotificationClient {

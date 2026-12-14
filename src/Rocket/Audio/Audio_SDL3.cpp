@@ -25,9 +25,9 @@ struct _DecodedAudio {
     ::MIX_Audio* audio = nullptr;
 };
 
-struct Audio::_Audio : _DecodedAudio {};
+struct _Audio : _DecodedAudio {};
 
-struct Sound::_Sound {
+struct _Sound {
     ::MIX_Track* track = nullptr;
     ::MIX_Audio* shaped = nullptr;     /* the decay envelope over the range, when set */
     std::int64_t shapedFrames = 0;
@@ -116,7 +116,7 @@ static void _Decode(_DecodedAudio& audio, ::MIX_AudioDecoder* decoder, std::stri
 }
 
 /* One past the end starts over. */
-float Sound::_Sound::scheduleFrom(::MIX_Audio* clip, bool loop, float from) {
+float _Sound::scheduleFrom(::MIX_Audio* clip, bool loop, float from) {
     PROFILE
 
     auto const audio = (shaped != nullptr) ? shaped : clip;
