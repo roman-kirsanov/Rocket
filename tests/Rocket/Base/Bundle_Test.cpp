@@ -38,7 +38,7 @@ static void _WriteFile(std::filesystem::path const& path, std::string const& tex
 }
 
 static std::string _Read(Bundle const& bundle, std::string const& path) {
-    auto const bytes = bundle.readFile(path);
+    auto const bytes = bundle.readAll(path);
 
     return std::string(bytes.begin(), bytes.end());
 }
@@ -151,8 +151,8 @@ TEST(Bundle, ReadsMountedDataAsACopy) {
     auto bundle = Bundle();
     bundle.mountData(_data, sizeof(_data), "/data.bin");
 
-    EXPECT_EQ(bundle.readFile("/data.bin"), (std::vector<std::uint8_t>{ 1, 2, 3 }));
-    EXPECT_NE(bundle.readFile("/data.bin").data(), _data);
+    EXPECT_EQ(bundle.readAll("/data.bin"), (std::vector<std::uint8_t>{ 1, 2, 3 }));
+    EXPECT_NE(bundle.readAll("/data.bin").data(), _data);
 }
 
 TEST(Bundle, ReadsAnEmptyFileAsAnEmptyVector) {
@@ -163,8 +163,8 @@ TEST(Bundle, ReadsAnEmptyFileAsAnEmptyVector) {
     bundle.mountData(_data, 0, "/empty.bin");
     bundle.mountFile((directory / "empty.txt").string(), "/empty.txt");
 
-    EXPECT_TRUE(bundle.readFile("/empty.bin").empty());
-    EXPECT_TRUE(bundle.readFile("/empty.txt").empty());
+    EXPECT_TRUE(bundle.readAll("/empty.bin").empty());
+    EXPECT_TRUE(bundle.readAll("/empty.txt").empty());
 }
 
 TEST(Bundle, ReadsAMountedFile) {
@@ -232,8 +232,8 @@ TEST(Bundle, RefusesToReadWhatIsNotMounted) {
     auto bundle = Bundle();
     bundle.mountData(_data, sizeof(_data), "/Images/a.png");
 
-    EXPECT_EQ(_ErrorOf([&]{ bundle.readFile("missing.png"); }), "Failed to read file: File not found: /missing.png");
-    EXPECT_EQ(_ErrorOf([&]{ bundle.readFile("/Images"); }), "Failed to read file: File not found: /Images");
+    EXPECT_EQ(_ErrorOf([&]{ bundle.readAll("missing.png"); }), "Failed to read file: File not found: /missing.png");
+    EXPECT_EQ(_ErrorOf([&]{ bundle.readAll("/Images"); }), "Failed to read file: File not found: /Images");
 }
 
 TEST(Bundle, RefusesToReadAFileRemovedFromDisk) {
@@ -244,7 +244,85 @@ TEST(Bundle, RefusesToReadAFileRemovedFromDisk) {
     bundle.mountFile((directory / "a.txt").string(), "/a.txt");
     std::filesystem::remove(directory / "a.txt");
 
-    EXPECT_EQ(_ErrorOf([&]{ bundle.readFile("/a.txt"); }), "Failed to read file: /a.txt");
+    EXPECT_EQ(_ErrorOf([&]{ bundle.readAll("/a.txt"); }), "Failed to read file: /a.txt");
+}
+
+TEST(Bundle, WritesAFileOnDisk) {
+    auto const directory = _MakeDirectory("Write");
+    _WriteFile(directory / "a.txt", "a longer first text");
+
+    auto bundle = Bundle();
+    bundle.mountDirectory(directory.string(), "/");
+    bundle.writeAll("a.txt", { 'n', 'e', 'w' });
+
+    EXPECT_EQ(_Read(bundle, "/a.txt"), "new");
+
+    auto other = Bundle();
+    other.mountFile((directory / "a.txt").string(), "/b.txt");
+
+    EXPECT_EQ(_Read(other, "/b.txt"), "new");
+}
+
+TEST(Bundle, WritesMountedDataIntoMemoryOfItsOwn) {
+    auto bundle = Bundle();
+    bundle.mountData(_data, sizeof(_data), "/data.bin");
+
+    {
+        auto const written = std::vector<std::uint8_t>{ 9, 8, 7, 6 };
+        bundle.writeAll("/data.bin", written);
+    }
+
+    EXPECT_EQ(bundle.readAll("/data.bin"), (std::vector<std::uint8_t>{ 9, 8, 7, 6 }));
+    EXPECT_EQ(_data[0], 1);
+
+    bundle.mountData(_data, sizeof(_data), "/other.bin");
+    EXPECT_EQ(bundle.readAll("/data.bin"), (std::vector<std::uint8_t>{ 9, 8, 7, 6 }));
+
+    bundle.writeAll("/data.bin", {});
+    EXPECT_TRUE(bundle.readAll("/data.bin").empty());
+}
+
+TEST(Bundle, WritesScrambledDataAsItIs) {
+    auto bundle = Bundle();
+    bundle.mountData(_scrambled, sizeof(_scrambled), "/hello.txt", 0x0123456789ABCDEFull);
+    bundle.writeAll("/hello.txt", { 'p', 'l', 'a', 'i', 'n' });
+
+    EXPECT_EQ(_Read(bundle, "/hello.txt"), "plain");
+    EXPECT_EQ(_scrambled[0], 0xD5);
+}
+
+TEST(Bundle, WritesTheFileMountedLast) {
+    auto const directory = _MakeDirectory("WriteLast");
+    _WriteFile(directory / "a.txt", "disk");
+
+    auto bundle = Bundle();
+    bundle.mountFile((directory / "a.txt").string(), "/a.txt");
+    bundle.mountData(_data, sizeof(_data), "/a.txt");
+    bundle.writeAll("/a.txt", { 'n', 'e', 'w' });
+
+    EXPECT_EQ(_Read(bundle, "/a.txt"), "new");
+
+    bundle.unmountFile("/a.txt");
+    EXPECT_EQ(_Read(bundle, "/a.txt"), "disk");
+}
+
+TEST(Bundle, RefusesToWriteWhatIsNotMounted) {
+    auto bundle = Bundle();
+    bundle.mountData(_data, sizeof(_data), "/Images/a.png");
+
+    EXPECT_EQ(_ErrorOf([&]{ bundle.writeAll("missing.png", {}); }), "Failed to write file: File not found: /missing.png");
+    EXPECT_EQ(_ErrorOf([&]{ bundle.writeAll("/Images", {}); }), "Failed to write file: File not found: /Images");
+}
+
+TEST(Bundle, RefusesToWriteAFileItCannotOpen) {
+    auto const directory = _MakeDirectory("Unwritable");
+    _WriteFile(directory / "Sub" / "a.txt", "a");
+
+    auto bundle = Bundle();
+    bundle.mountFile((directory / "Sub" / "a.txt").string(), "/a.txt");
+    std::filesystem::remove_all(directory / "Sub");
+
+    EXPECT_EQ(_ErrorOf([&]{ bundle.writeAll("/a.txt", { 1 }); }), "Failed to write file: /a.txt");
 }
 
 TEST(Bundle, RefusesToMountWhatIsNotOnDisk) {
@@ -279,7 +357,7 @@ TEST(Bundle, ReadsScrambledDataAsIsWithoutAKey) {
     auto bundle = Bundle();
     bundle.mountData(_scrambled, sizeof(_scrambled), "/hello.txt");
 
-    EXPECT_EQ(bundle.readFile("/hello.txt"), (std::vector<std::uint8_t>(_scrambled, (_scrambled + sizeof(_scrambled)))));
+    EXPECT_EQ(bundle.readAll("/hello.txt"), (std::vector<std::uint8_t>(_scrambled, (_scrambled + sizeof(_scrambled)))));
 }
 
 TEST(ScrambleData, MatchesTheBuildScript) {

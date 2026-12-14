@@ -16,7 +16,7 @@
 namespace Rocket {
 
 /**
- * A read-only bundle of program resources: a single tree of normalized paths
+ * A bundle of program resources: a single tree of normalized paths
  * ("/a/b.png") assembled from mounted directories, files and in-memory data.
  * When mounts overlap, the one mounted last wins.
  */
@@ -33,18 +33,6 @@ public:
     bool isDirectory(std::string const& path) const;
 
     /**
-     * Reads a file into a new buffer the caller owns. Mounted data is copied,
-     * so every file reads the same way wherever it comes from. An empty file
-     * reads as an empty vector.
-     *
-     * When several files are mounted at path, the one mounted last is read.
-     *
-     * @throws std::runtime_error When no file is mounted at path, or the file
-     *         on disk cannot be read.
-     */
-    std::vector<std::uint8_t> readFile(std::string const& path) const;
-
-    /**
      * The full paths of the files and directories directly inside a directory
      * ("/Images/Sprites"), merged across mounts and sorted; empty when path is
      * not a directory.
@@ -57,6 +45,34 @@ public:
      * when path is not a directory.
      */
     std::vector<std::string> tree(std::string const& path) const;
+
+    /**
+     * Reads a file into a new buffer the caller owns. Mounted data is copied,
+     * so every file reads the same way wherever it comes from. An empty file
+     * reads as an empty vector.
+     *
+     * When several files are mounted at path, the one mounted last is read.
+     *
+     * @throws std::runtime_error When no file is mounted at path, or the file
+     *         on disk cannot be read.
+     */
+    std::vector<std::uint8_t> readAll(std::string const& path) const;
+
+    /**
+     * Replaces the contents of a mounted file. A file on disk is rewritten on
+     * disk. Mounted data is left untouched: the bundle keeps its own copy of
+     * the new bytes, as they are, for as long as the file stays mounted, and
+     * reads that copy from then on.
+     *
+     * When several files are mounted at path, the one mounted last is written.
+     *
+     * @throws std::runtime_error When no file is mounted at path, or the file
+     *         on disk cannot be written.
+     *
+     * @param path Path of the file in the bundle.
+     * @param data New contents of the file.
+     */
+    void writeAll(std::string const& path, std::vector<std::uint8_t> const& data);
 
     /**
      * Mounts every file under a directory on disk, scanned once now; files
@@ -82,7 +98,7 @@ public:
     /**
      * Mounts bytes in memory without copying them.
      *
-     * Bytes scrambled with ScrambleData are unscrambled by readFile, in the
+     * Bytes scrambled with ScrambleData are unscrambled by readAll, in the
      * copy it returns; the mounted bytes stay scrambled.
      *
      * @param data          Bytes; must outlive the bundle.
@@ -111,6 +127,7 @@ private:
         std::uint8_t const* data;
         std::size_t size;
         std::optional<std::uint64_t> unscrambleKey;
+        std::optional<std::vector<std::uint8_t>> written;
     };
 
     struct _RealFile {

@@ -68,7 +68,7 @@ Bundle::Bundle() :
 bool Bundle::exists(std::string const& path) const {
     PROFILE
 
-    return (isFile(path) || isDirectory(path));
+    return isFile(path) || isDirectory(path);
 }
 
 bool Bundle::isFile(std::string const& path) const {
@@ -114,44 +114,6 @@ bool Bundle::isDirectory(std::string const& path) const {
     }
 
     return false;
-}
-
-std::vector<std::uint8_t> Bundle::readFile(std::string const& path) const {
-    PROFILE
-
-    auto const normalized = _NormalizePath(path);
-
-    for (auto it = _files.rbegin(); it != _files.rend(); ++it) {
-        if (auto const virtualFile = it->as<_VirtualFile>(); virtualFile != nullptr && virtualFile->mountPath == normalized) {
-            auto result = std::vector<std::uint8_t>(virtualFile->data, (virtualFile->data + virtualFile->size));
-
-            if (virtualFile->unscrambleKey.has_value()) {
-                UnscrambleData(result, virtualFile->unscrambleKey.value());
-            }
-
-            return result;
-        }
-
-        if (auto const realFile = it->as<_RealFile>(); realFile != nullptr && realFile->mountPath == normalized) {
-            auto error = std::error_code();
-            auto const size = std::filesystem::file_size(realFile->realPath, error);
-
-            if (error.value() != 0) {
-                throw std::runtime_error(std::format("Failed to read file: {}", normalized));
-            }
-
-            auto file = std::ifstream(realFile->realPath, std::ios::binary);
-            auto result = std::vector<std::uint8_t>(size);
-
-            if (file.read(reinterpret_cast<char*>(result.data()), static_cast<std::streamsize>(result.size())).fail()) {
-                throw std::runtime_error(std::format("Failed to read file: {}", normalized));
-            }
-
-            return result;
-        }
-    }
-
-    throw std::runtime_error(std::format("Failed to read file: File not found: {}", normalized));
 }
 
 std::vector<std::string> Bundle::list(std::string const& path) const {
@@ -206,6 +168,76 @@ std::vector<std::string> Bundle::tree(std::string const& path) const {
     result.erase(std::unique(result.begin(), result.end()), result.end());
 
     return result;
+}
+
+std::vector<std::uint8_t> Bundle::readAll(std::string const& path) const {
+    PROFILE
+
+    auto const normalized = _NormalizePath(path);
+
+    for (auto it = _files.rbegin(); it != _files.rend(); ++it) {
+        if (auto const virtualFile = it->as<_VirtualFile>(); virtualFile != nullptr && virtualFile->mountPath == normalized) {
+            if (virtualFile->written.has_value()) {
+                return virtualFile->written.value();
+            }
+
+            auto result = std::vector<std::uint8_t>(virtualFile->data, (virtualFile->data + virtualFile->size));
+
+            if (virtualFile->unscrambleKey.has_value()) {
+                UnscrambleData(result, virtualFile->unscrambleKey.value());
+            }
+
+            return result;
+        }
+
+        if (auto const realFile = it->as<_RealFile>(); realFile != nullptr && realFile->mountPath == normalized) {
+            auto error = std::error_code();
+            auto const size = std::filesystem::file_size(realFile->realPath, error);
+
+            if (error.value() != 0) {
+                throw std::runtime_error(std::format("Failed to read file: {}", normalized));
+            }
+
+            auto file = std::ifstream(realFile->realPath, std::ios::binary);
+            auto result = std::vector<std::uint8_t>(size);
+
+            if (file.read(reinterpret_cast<char*>(result.data()), static_cast<std::streamsize>(result.size())).fail()) {
+                throw std::runtime_error(std::format("Failed to read file: {}", normalized));
+            }
+
+            return result;
+        }
+    }
+
+    throw std::runtime_error(std::format("Failed to read file: File not found: {}", normalized));
+}
+
+void Bundle::writeAll(std::string const& path, std::vector<std::uint8_t> const& data) {
+    PROFILE
+
+    auto const normalized = _NormalizePath(path);
+
+    for (auto it = _files.rbegin(); it != _files.rend(); ++it) {
+        if (auto const virtualFile = it->as<_VirtualFile>(); virtualFile != nullptr && virtualFile->mountPath == normalized) {
+            virtualFile->written = data;
+            return;
+        }
+
+        if (auto const realFile = it->as<_RealFile>(); realFile != nullptr && realFile->mountPath == normalized) {
+            auto file = std::ofstream(realFile->realPath, (std::ios::binary | std::ios::trunc));
+
+            file.write(reinterpret_cast<char const*>(data.data()), static_cast<std::streamsize>(data.size()));
+            file.flush();
+
+            if (file.fail()) {
+                throw std::runtime_error(std::format("Failed to write file: {}", normalized));
+            }
+
+            return;
+        }
+    }
+
+    throw std::runtime_error(std::format("Failed to write file: File not found: {}", normalized));
 }
 
 void Bundle::mountDirectory(std::string const& path, std::string const& mountPath) {
