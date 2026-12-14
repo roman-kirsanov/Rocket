@@ -15,10 +15,10 @@ option(ROCKET_LINUX_GLES "Draw with OpenGL ES 3.0 instead of SDL_GPU (Linux)" OF
 set(ROCKET_SOURCE
     src/Rocket/Audio/Audio.cpp
     src/Rocket/Base/Base64.cpp
-    src/Rocket/Base/Bundle.cpp
     src/Rocket/Base/Date.cpp
     src/Rocket/Base/JSON.cpp
     src/Rocket/Base/Object.cpp
+    src/Rocket/Base/Storage.cpp
     src/Rocket/Base/String.cpp
     src/Rocket/Base/Time.cpp
     src/Rocket/Fetch/Fetch.cpp

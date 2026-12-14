@@ -9,7 +9,6 @@
 
 #include <Rocket/Audio/Audio.hpp>
 #include <Rocket/Base/Base64.hpp>
-#include <Rocket/Base/Bundle.hpp>
 #include <Rocket/Base/Date.hpp>
 #include <Rocket/Base/Effect.hpp>
 #include <Rocket/Base/Enum.hpp>
@@ -17,6 +16,7 @@
 #include <Rocket/Base/Object.hpp>
 #include <Rocket/Base/Profile.hpp>
 #include <Rocket/Base/PubSub.hpp>
+#include <Rocket/Base/Storage.hpp>
 #include <Rocket/Base/String.hpp>
 #include <Rocket/Base/Task.hpp>
 #include <Rocket/Base/Time.hpp>
